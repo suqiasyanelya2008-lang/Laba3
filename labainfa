@@ -1,0 +1,281 @@
+import time
+import itertools
+
+
+# ОБЩИЕ СОСТОЯНИЯ И СОБЫТИЯ
+WAIT = "Ожидание карты"
+PIN = "Ввод ПИН"
+SELECT = "Выбор операции"
+DISPENSE = "Выдача наличных"
+ERROR = "Ошибка"
+
+CARD = "C"       # приложить карту
+CONFIRM = "P"    # ввести верный ПИН / выбрать операцию
+WRONG = "W"      # ошибка (неверный ПИН или сбой)
+TAKE = "T"       # забрать наличные
+
+START_STATE = WAIT
+ALPHABET = (CARD, CONFIRM, WRONG, TAKE)
+
+
+
+# 1. АВТОМАТ МУРА
+class MooreMachine:
+    def __init__(self):
+        self.state = START_STATE
+
+        self.transitions = {
+            WAIT: {
+                CARD:    PIN,
+                CONFIRM: WAIT,
+                WRONG:   WAIT,
+                TAKE:    WAIT,
+            },
+            PIN: {
+                CARD:    PIN,
+                CONFIRM: SELECT,
+                WRONG:   ERROR,
+                TAKE:    PIN,
+            },
+            SELECT: {
+                CARD:    SELECT,
+                CONFIRM: DISPENSE,
+                WRONG:   ERROR,
+                TAKE:    SELECT,
+            },
+            DISPENSE: {
+                CARD:    DISPENSE,
+                CONFIRM: DISPENSE,
+                WRONG:   ERROR,
+                TAKE:    WAIT,
+            },
+            ERROR: {
+                CARD:    PIN,
+                CONFIRM: ERROR,
+                WRONG:   ERROR,
+                TAKE:    ERROR,
+            },
+        }
+
+        self.outputs = {
+            WAIT:     "Ожидание карты",
+            PIN:      "Введите ПИН",
+            SELECT:   "Выберите операцию",
+            DISPENSE: "Выдача наличных",
+            ERROR:    "Ошибка: обратитесь в банк",
+        }
+
+    def process(self, event):
+        if event not in ALPHABET:
+            raise ValueError("Неизвестное событие")
+        self.state = self.transitions[self.state][event]
+
+    def get_output(self):
+        return self.outputs[self.state]
+
+
+
+# 2. АВТОМАТ МИЛИ
+class MealyMachine:
+    def __init__(self):
+        self.state = START_STATE
+
+        self.transitions = {
+            WAIT: {
+                CARD:    (PIN,      "Карта принята. Введите ПИН"),
+                CONFIRM: (WAIT,     "Вставьте карту"),
+                WRONG:   (WAIT,     "Вставьте карту"),
+                TAKE:    (WAIT,     "Вставьте карту"),
+            },
+            PIN: {
+                CARD:    (PIN,      "Карта уже вставлена"),
+                CONFIRM: (SELECT,   "ПИН принят. Выберите операцию"),
+                WRONG:   (ERROR,    "Неверный ПИН. Ошибка"),
+                TAKE:    (PIN,      "Введите ПИН"),
+            },
+            SELECT: {
+                CARD:    (SELECT,   "Карта уже вставлена"),
+                CONFIRM: (DISPENSE, "Операция выбрана. Подготовка наличных"),
+                WRONG:   (ERROR,    "Ошибка выбора операции"),
+                TAKE:    (SELECT,   "Выберите операцию"),
+            },
+            DISPENSE: {
+                CARD:    (DISPENSE, "Подготовка наличных"),
+                CONFIRM: (DISPENSE, "Подготовка наличных"),
+                WRONG:   (ERROR,    "Ошибка выдачи наличных"),
+                TAKE:    (WAIT,     "Наличные выданы. Заберите карту"),
+            },
+            ERROR: {
+                CARD:    (PIN,      "Новая карта принята. Введите ПИН"),
+                CONFIRM: (ERROR,    "Ошибка: требуется сброс"),
+                WRONG:   (ERROR,    "Ошибка: требуется сброс"),
+                TAKE:    (ERROR,    "Ошибка: требуется сброс"),
+            },
+        }
+
+    def process(self, event):
+        if event not in ALPHABET:
+            raise ValueError("Неизвестное событие")
+        self.state, output = self.transitions[self.state][event]
+        return output
+
+
+
+# 3. НОРМАЛЬНЫЙ АЛГОРИТМ МАРКОВ
+class MarkovAlgorithm:
+    """Нормальный алгоритм Маркова: двоичное число + 1."""
+
+    def __init__(self):
+        # (левая часть, правая часть, заключительное)
+        self.rules = [
+            ("1*", "*0", False),
+            ("0*", "1",  True),
+            ("*",  "1",  True),
+        ]
+
+    def run(self, input_string, max_steps=100_000):
+        string = input_string + "*"
+        steps = 0
+        while steps < max_steps:
+            applied = False
+            for lhs, rhs, terminal in self.rules:
+                idx = string.find(lhs)
+                if idx != -1:
+                    string = string[:idx] + rhs + string[idx + len(lhs):]
+                    applied = True
+                    if terminal:
+                        return string
+                    break
+            if not applied:
+                return string
+            steps += 1
+        raise RuntimeError("Превышен лимит шагов — возможно, зацикливание")
+
+    def show_results(self, input_string):
+        result = self.run(input_string)
+        expected = bin(int(input_string, 2) + 1)[2:]
+        status = "OK" if result == expected else "FAIL"
+        print(f"  {input_string} + 1 = {result} "
+              f"(ожидалось {expected}) [{status}]")
+
+
+
+# 4. ПРОВЕРКА ПОЛНОТЫ (исчерпывающий тест)
+def exhaustive_check():
+    """Проверяет совпадение Мура и Мили на всех строках длины 1..4."""
+    count = 0
+    for length in range(1, 5):
+        for tup in itertools.product(ALPHABET, repeat=length):
+            events = "".join(tup)
+            m = MooreMachine()
+            ml = MealyMachine()
+            for e in events:
+                m.process(e)
+                ml.process(e)
+            assert m.state == ml.state, (
+                f"Расхождение на {events}: {m.state} vs {ml.state}"
+            )
+            count += 1
+    print(f"Исчерпывающая проверка: {count} строк пройдено успешно")
+
+
+
+# 5. СРАВНЕНИЕ ПРОИЗВОДИТЕЛЬНОСТИ
+def performance_test():
+    events = "CPPT" * 10000  
+
+    # Тест автомата Мура
+    moore = MooreMachine()
+    start = time.perf_counter()
+    for event in events:
+        moore.process(event)
+        moore.get_output()
+    moore_time = time.perf_counter() - start
+
+    # Тест автомата Мили
+    mealy = MealyMachine()
+    start = time.perf_counter()
+    for event in events:
+        mealy.process(event)
+    mealy_time = time.perf_counter() - start
+
+    print("\nСРАВНЕНИЕ ПРОИЗВОДИТЕЛЬНОСТИ")
+    print("Количество событий:", len(events))
+    print(f"Автомат Мура: {moore_time:.6f} сек.")
+    print(f"Автомат Мили: {mealy_time:.6f} сек.")
+    if moore_time < mealy_time:
+        print("Быстрее сработал автомат Мура")
+    elif mealy_time < moore_time:
+        print("Быстрее сработал автомат Мили")
+    else:
+        print("Время выполнения одинаковое")
+
+
+
+# 6. ГЛАВНАЯ ПРОГРАММА
+def main():
+    while True:
+        print("\n          МОДЕЛИРОВАНИЕ БАНКОМАТА")
+
+        print("МЕНЮ:")
+        print("1 - Ввести последовательность событий")
+        print("2 - Сравнить производительность автоматов")
+        print("3 - Демонстрация алгоритма Маркова")
+        print("0 - Выход из программы")
+
+        choice = input("\nВыберите пункт меню: ").strip()
+
+        if choice == "0":
+            print("\nПрограмма завершена. До свидания!")
+            break
+
+        elif choice == "2":
+            performance_test()
+
+        elif choice == "3":
+            print("\nНОРМАЛЬНЫЙ АЛГОРИТМ МАРКОВА: двоичное + 1")
+            s = input("Введите двоичное число: ").strip()
+            if not s or any(c not in "01" for c in s):
+                print("\nОшибка! Используйте только 0 и 1.")
+                continue
+            markov = MarkovAlgorithm()
+            markov.show_results(s)
+
+        elif choice == "1":
+            print("\nСобытия:")
+            print("C - приложить карту")
+            print("P - ввести ПИН / выбрать операцию")
+            print("W - ошибка / неверный ПИН")
+            print("T - забрать наличные")
+
+            events = input(
+                "\nВведите последовательность событий: "
+            ).upper().strip()
+
+            if not events or any(symbol not in ALPHABET for symbol in events):
+                print("\nОшибка! Используйте только C, P, W и T.")
+                continue
+
+            # Автомат Мура
+            moore = MooreMachine()
+            print("\n          АВТОМАТ МУРА")
+            for event in events:
+                moore.process(event)
+                print(f"Событие: {event} | Состояние: {moore.state} "
+                      f"| Выход: {moore.get_output()}")
+
+            # Автомат Мили
+            mealy = MealyMachine()
+            print("\n          АВТОМАТ МИЛИ")
+            for event in events:
+                output = mealy.process(event)
+                print(f"Событие: {event} | Состояние: {mealy.state} "
+                      f"| Выход: {output}")
+
+        else:
+            print("\nНеверный пункт меню. Попробуйте ещё раз.")
+
+
+if __name__ == "__main__":
+    main()
+    
